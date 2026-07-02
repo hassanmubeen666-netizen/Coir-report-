@@ -1,0 +1,1022 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>KMMR Industries — Operations Tracker</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@500;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/lucide/0.263.1/umd/lucide.min.js"></script>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0;}
+  body{font-family:'Inter',system-ui,sans-serif;background:#F4EEE2;color:#2B2118;}
+  .fraunces{font-family:'Fraunces',serif;}
+  button{cursor:pointer;font-family:inherit;}
+  input,select{font-family:inherit;}
+  ::placeholder{color:#9c8a73;}
+  @media print{
+    nav,header button,.no-print{display:none!important;}
+    body{background:#fff;}
+  }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useCallback } = React;
+
+// ── Icons via lucide UMD ──────────────────────────────────────────────────────
+function Icon({ name, size=16, color="currentColor" }) {
+  const el = React.useRef(null);
+  useEffect(() => {
+    if (el.current && window.lucide && window.lucide[name]) {
+      const svg = window.lucide[name];
+      const ns = "http://www.w3.org/2000/svg";
+      const s = document.createElementNS(ns, "svg");
+      s.setAttribute("width", size); s.setAttribute("height", size);
+      s.setAttribute("viewBox", "0 0 24 24");
+      s.setAttribute("fill", "none");
+      s.setAttribute("stroke", color);
+      s.setAttribute("stroke-width", "2");
+      s.setAttribute("stroke-linecap", "round");
+      s.setAttribute("stroke-linejoin", "round");
+      svg[2].forEach(([tag, attrs]) => {
+        const el2 = document.createElementNS(ns, tag);
+        Object.entries(attrs).forEach(([k,v]) => el2.setAttribute(k, v));
+        s.appendChild(el2);
+      });
+      el.current.innerHTML = "";
+      el.current.appendChild(s);
+    }
+  }, [name, size, color]);
+  return <span ref={el} style={{display:"inline-flex",alignItems:"center",flexShrink:0}}/>;
+}
+
+// ── Constants ─────────────────────────────────────────────────────────────────
+const C = {
+  brown:"#7A5230", tan:"#C8A06A", cream:"#F4EEE2", ink:"#2B2118",
+  moss:"#5C7A52", rust:"#B5502E", plum:"#6b4f8a", line:"#e0d5c0"
+};
+const HUSK_PER_BALE=600, HUSK_PER_CONT=8000, KG_BLOCK=5, BALE_KG=35, REST_DAYS=30;
+
+const EXP_CATS = [
+  {id:"Labour",icon:"Users",color:"#9a7434"},
+  {id:"Diesel",icon:"Fuel",color:C.rust},
+  {id:"Machine spares & service",icon:"Wrench",color:C.plum},
+  {id:"Vehicle spares & service",icon:"Car",color:"#3a7ca5"},
+  {id:"Electricity",icon:"Zap",color:"#b58a00"},
+  {id:"Other",icon:"Wallet",color:"#8a7a64"},
+];
+
+const KEYS = ["purchases","fibreBatches","dustBatches","containers","curingBatches",
+              "cocopeatBatches","fibreSales","cocopeatSales","rawDustSales","expenses","invoices","dustPurchases","dustOpening"];
+
+function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,7);}
+function tod(){return new Date().toISOString().slice(0,10);}
+function money(n){return "₹"+Number(n||0).toLocaleString("en-IN",{maximumFractionDigits:0});}
+function daysSince(d){return Math.floor((Date.now()-new Date(d).getTime())/86400000);}
+
+const iS={width:"100%",border:`1px solid ${C.line}`,borderRadius:8,padding:"10px 12px",fontSize:14,outline:"none",fontFamily:"inherit",background:"#fdfbf7"};
+const lS={fontSize:12,fontWeight:600,color:"#8a7a64",marginBottom:6,display:"block"};
+function sBtn(valid,bg=C.brown){return{marginTop:8,background:valid?bg:"#d8cdb9",color:"#fff",border:"none",borderRadius:8,padding:"12px 0",fontWeight:700,fontSize:14,width:"100%"};}
+
+// ── Storage (localStorage) ────────────────────────────────────────────────────
+function loadAll(){
+  const d={};
+  KEYS.forEach(k=>{try{const v=localStorage.getItem("kmmr:"+k);d[k]=v?JSON.parse(v):[]}catch{d[k]=[];}});
+  return d;
+}
+function saveKey(k,v){try{localStorage.setItem("kmmr:"+k,JSON.stringify(v));}catch{}}
+
+// ── App ───────────────────────────────────────────────────────────────────────
+function App(){
+  const [data,setData]=useState(()=>loadAll());
+  const [tab,setTab]=useState("dashboard");
+  const [modal,setModal]=useState(null);
+  const [search,setSearch]=useState("");
+
+  function update(key,fn){
+    setData(prev=>{
+      const next={...prev,[key]:fn(prev[key])};
+      saveKey(key,next[key]);
+      return next;
+    });
+  }
+
+  // Derived
+  const huskBought=data.purchases.reduce((s,p)=>s+p.count,0);
+  const huskUsedF=data.fibreBatches.reduce((s,b)=>s+b.huskUsed,0);
+  const huskUsedD=data.dustBatches.reduce((s,b)=>s+b.huskUsed,0);
+  const huskStock=huskBought-huskUsedF-huskUsedD;
+
+  const balesMade=data.fibreBatches.reduce((s,b)=>s+b.bales,0);
+  const balesSold=data.fibreSales.reduce((s,x)=>s+x.bales,0);
+  const fibreBales=balesMade-balesSold;
+
+  const allConts=data.containers.filter(c=>c.status==="active").sort((a,b)=>a.createdDate.localeCompare(b.createdDate));
+  const readyC=allConts.filter(c=>daysSince(c.createdDate)>=REST_DAYS);
+  const restingC=allConts.filter(c=>daysSince(c.createdDate)<REST_DAYS);
+
+  const dustCollected=data.curingBatches.reduce((s,b)=>s+b.weightKg,0);
+  const dustPurchasedKg=data.dustPurchases.reduce((s,p)=>s+p.weightKg,0);
+  const dustOpeningKg=data.dustOpening.length>0?data.dustOpening[0].weightKg:0;
+  const dustUsed=data.cocopeatBatches.reduce((s,b)=>s+b.dustUsed,0);
+  const dustStock=dustCollected+dustPurchasedKg+dustOpeningKg-dustUsed;
+
+  const ccpMade=data.cocopeatBatches.reduce((s,b)=>s+b.outputKg,0);
+  const ccpSold=data.cocopeatSales.reduce((s,x)=>s+x.kg,0);
+  const ccpStock=ccpMade-ccpSold;
+
+  const spendHusk=data.purchases.reduce((s,p)=>s+p.amount,0);
+  const spendCure=data.curingBatches.reduce((s,b)=>s+b.laborCost,0);
+  const spendDustPurchase=data.dustPurchases.reduce((s,p)=>s+p.amount,0);
+  const revenue=[...data.fibreSales,...data.cocopeatSales,...data.rawDustSales].reduce((s,x)=>s+x.amount,0);
+  const expTotal=data.expenses.reduce((s,e)=>s+e.amount,0);
+  const profit=revenue-spendHusk-spendCure-spendDustPurchase-expTotal;
+  const expByCat=EXP_CATS.map(c=>({...c,total:data.expenses.filter(e=>e.category===c.id).reduce((s,e)=>s+e.amount,0)}));
+
+  // Actions
+  function add(key,obj){update(key,prev=>[{...obj,id:uid(),ts:Date.now()},...prev]);setModal(null);}
+  function addPurchase(p){add("purchases",p);}
+  function addFibreBatch(b){add("fibreBatches",b);}
+  function addDustBatch(b){
+    const nc=Array.from({length:b.containers},()=>({id:uid(),createdDate:b.date,status:"active"}));
+    update("dustBatches",prev=>[{...b,id:uid(),ts:Date.now()},...prev]);
+    update("containers",prev=>[...nc,...prev]);
+    setModal(null);
+  }
+  function addCuring(c){
+    const ids=allConts.slice(0,c.containersUsed).map(x=>x.id);
+    update("containers",prev=>prev.map(x=>ids.includes(x.id)?{...x,status:"cured"}:x));
+    add("curingBatches",{...c,laborCost:c.weightKg*c.rate});
+  }
+  function sellRaw(s){
+    const ids=allConts.slice(0,s.containers).map(x=>x.id);
+    update("containers",prev=>prev.map(x=>ids.includes(x.id)?{...x,status:"sold_raw"}:x));
+    add("rawDustSales",s);
+  }
+  function addCocopeatBatch(b){add("cocopeatBatches",b);}
+  function addFibreSale(s){add("fibreSales",s);}
+  function addCocopeatSale(s){add("cocopeatSales",s);}
+  function addExpense(e){add("expenses",e);}
+  function addDustPurchase(p){add("dustPurchases",p);}
+  function setDustOpening(o){
+    // only one opening stock entry — replace if exists
+    update("dustOpening",()=>[{...o,id:uid(),ts:Date.now()}]);
+    setModal(null);
+  }
+  function addInvoice(inv){
+    const num=`INV-${String(data.invoices.length+1).padStart(4,"0")}`;
+    update("invoices",prev=>[{...inv,id:uid(),ts:Date.now(),invoiceNo:num},...prev]);
+    setModal(null);
+  }
+  function removeRow(key,id){update(key,prev=>prev.filter(x=>x.id!==id));}
+
+  const tabs=[
+    {id:"dashboard",label:"Overview",icon:"LayoutDashboard"},
+    {id:"purchase",label:"Husk",icon:"Truck"},
+    {id:"fibre",label:"Fibre",icon:"Factory"},
+    {id:"dust",label:"Dust & Curing",icon:"Droplet"},
+    {id:"cocopeat",label:"Cocopeat",icon:"Box"},
+    {id:"sales",label:"Sales",icon:"ShoppingCart"},
+    {id:"expenses",label:"Expenses",icon:"Wallet"},
+    {id:"billing",label:"Billing",icon:"FileText"},
+  ];
+
+  return (
+    <div style={{minHeight:"100vh",background:C.cream,color:C.ink}}>
+      <header style={{background:C.brown,color:C.cream,padding:"18px 20px 14px"}}>
+        <div style={{display:"flex",alignItems:"center",gap:10}}>
+          <div style={{width:36,height:36,borderRadius:8,background:C.tan,display:"flex",alignItems:"center",justifyContent:"center"}}>
+            <Icon name="Package" size={20} color={C.brown}/>
+          </div>
+          <div>
+            <div className="fraunces" style={{fontSize:20,fontWeight:700}}>KMMR Industries</div>
+            <div style={{fontSize:12,opacity:0.75}}>Husk → Bales · Dust → Cocopeat</div>
+          </div>
+        </div>
+      </header>
+
+      <nav style={{display:"flex",background:"#fff",borderBottom:`1px solid ${C.line}`,position:"sticky",top:0,zIndex:10,overflowX:"auto"}}>
+        {tabs.map(t=>(
+          <button key={t.id} onClick={()=>{setTab(t.id);setSearch("");}} style={{flex:"1 0 auto",display:"flex",flexDirection:"column",alignItems:"center",gap:3,padding:"9px 10px",border:"none",background:"transparent",borderBottom:tab===t.id?`2px solid ${C.rust}`:"2px solid transparent",color:tab===t.id?C.rust:"#8a7a64",fontWeight:600,fontSize:10,minWidth:60}}>
+            <Icon name={t.icon} size={15} color={tab===t.id?C.rust:"#8a7a64"}/>
+            {t.label}
+          </button>
+        ))}
+      </nav>
+
+      <main style={{padding:16,paddingBottom:100}}>
+        {tab==="dashboard" && <Dashboard huskStock={huskStock} fibreBales={fibreBales} restingC={restingC.length} readyC={readyC.length} dustStock={dustStock} ccpStock={ccpStock} spendHusk={spendHusk} spendCure={spendCure} spendDustPurchase={spendDustPurchase} expTotal={expTotal} revenue={revenue} profit={profit} data={data}/>}
+        {tab==="purchase" && <ListTab title="Husk Purchases" sub={`In stock: ${huskStock.toLocaleString()} husks`} onAdd={()=>setModal("purchase")} addLabel="Log purchase" search={search} setSearch={setSearch} rows={data.purchases.filter(p=>p.supplier.toLowerCase().includes(search.toLowerCase()))} empty="No husk purchases yet." renderRow={p=><RowCard key={p.id} title={p.supplier} sub={p.date} right={`${p.count.toLocaleString()} husks`} sub2={money(p.amount)} onDel={()=>removeRow("purchases",p.id)}/>}/>}
+        {tab==="fibre" && <ListTab title="Coir Fibre Production" sub={`Husk: ${huskStock.toLocaleString()} · Stock: ${fibreBales} bales (${HUSK_PER_BALE} husks = 1 bale, ${BALE_KG}kg)`} onAdd={()=>setModal("fibreBatch")} addLabel="Log batch" search={search} setSearch={setSearch} rows={data.fibreBatches} empty="No fibre batches yet." renderRow={b=><RowCard key={b.id} title={`${b.huskUsed.toLocaleString()} husks processed`} sub={b.date} right={`${b.bales} bales`} sub2={`${b.bales*BALE_KG} kg`} onDel={()=>removeRow("fibreBatches",b.id)}/>}/>}
+        {tab==="dust" && <DustTab huskStock={huskStock} restingC={restingC} readyC={readyC} dustStock={dustStock} dustBatches={data.dustBatches} curingBatches={data.curingBatches} rawDustSales={data.rawDustSales} dustPurchases={data.dustPurchases} dustOpening={data.dustOpening} dustOpeningKg={dustOpeningKg} onLoadDust={()=>setModal("dustBatch")} onCure={()=>setModal("cure")} onSellRaw={()=>setModal("sellRaw")} onBuyDust={()=>setModal("dustPurchase")} onSetOpening={()=>setModal("dustOpening")} removeRow={removeRow}/> }
+        {tab==="cocopeat" && <ListTab title="Cocopeat Block Production" sub={`Dry dust: ${dustStock.toLocaleString()} kg · Stock: ${ccpStock.toLocaleString()} kg`} onAdd={()=>setModal("ccpBatch")} addLabel="Log batch" search={search} setSearch={setSearch} rows={data.cocopeatBatches} empty="No cocopeat batches yet." renderRow={b=><RowCard key={b.id} title={`${b.dustUsed} kg dry dust used`} sub={b.date} right={`${b.outputKg} kg output`} sub2={`≈ ${Math.floor(b.outputKg/KG_BLOCK)} × ${KG_BLOCK}kg blocks`} onDel={()=>removeRow("cocopeatBatches",b.id)}/>}/>}
+        {tab==="sales" && <SalesTab fibreBales={fibreBales} ccpStock={ccpStock} activeConts={allConts.length} fibreSales={data.fibreSales} ccpSales={data.cocopeatSales} rawSales={data.rawDustSales} search={search} setSearch={setSearch} onFibre={()=>setModal("fibreSale")} onCcp={()=>setModal("ccpSale")} onRaw={()=>setModal("sellRaw")} removeRow={removeRow}/>}
+        {tab==="expenses" && <ExpensesTab expenses={data.expenses} expByCat={expByCat} expTotal={expTotal} onAdd={()=>setModal("expense")} removeRow={removeRow}/>}
+        {tab==="billing" && <BillingTab invoices={data.invoices} onAdd={()=>setModal("invoice")} removeRow={removeRow}/>}
+      </main>
+
+      {modal==="purchase"    && <PurchaseModal onClose={()=>setModal(null)} onSave={addPurchase}/>}
+      {modal==="fibreBatch"  && <FibreBatchModal husk={huskStock} onClose={()=>setModal(null)} onSave={addFibreBatch}/>}
+      {modal==="dustBatch"   && <DustBatchModal husk={huskStock} onClose={()=>setModal(null)} onSave={addDustBatch}/>}
+      {modal==="cure"        && <CureModal ready={readyC.length} resting={restingC.length} total={allConts.length} onClose={()=>setModal(null)} onSave={addCuring}/>}
+      {modal==="sellRaw"     && <SellRawModal active={allConts.length} onClose={()=>setModal(null)} onSave={sellRaw}/>}
+      {modal==="ccpBatch"    && <CcpBatchModal dustStock={dustStock} onClose={()=>setModal(null)} onSave={addCocopeatBatch}/>}
+      {modal==="fibreSale"   && <FibreSaleModal stock={fibreBales} onClose={()=>setModal(null)} onSave={addFibreSale}/>}
+      {modal==="ccpSale"     && <CcpSaleModal stock={ccpStock} onClose={()=>setModal(null)} onSave={addCocopeatSale}/>}
+      {modal==="expense"     && <ExpenseModal onClose={()=>setModal(null)} onSave={addExpense}/>}
+      {modal==="invoice"     && <InvoiceModal stock={{fibreBales,ccpStock,conts:allConts.length}} onClose={()=>setModal(null)} onSave={addInvoice}/>}
+      {modal==="dustPurchase" && <DustPurchaseModal onClose={()=>setModal(null)} onSave={addDustPurchase}/>}
+      {modal==="dustOpening"  && <DustOpeningModal current={data.dustOpening} onClose={()=>setModal(null)} onSave={setDustOpening}/>}
+    </div>
+  );
+}
+
+// ── Shared UI ─────────────────────────────────────────────────────────────────
+function EmptyBox({text}){
+  return <div style={{textAlign:"center",color:"#9c8a73",padding:"28px 0",fontSize:14,background:"#fff",border:`1px dashed ${C.line}`,borderRadius:12}}>{text}</div>;
+}
+function SummaryPill({label,value,color}){
+  return <div style={{flex:"1 1 90px",minWidth:90,background:"#fff",border:`1px solid ${C.line}`,borderRadius:10,padding:"10px 12px"}}><div style={{fontSize:11,color:"#9c8a73"}}>{label}</div><div style={{fontSize:15,fontWeight:700,color}}>{value}</div></div>;
+}
+function StockCard({icon,label,value,sub,color}){
+  return (
+    <div style={{background:"#fff",border:`1px solid ${C.line}`,borderRadius:12,padding:14}}>
+      <div style={{width:28,height:28,borderRadius:7,background:color,display:"flex",alignItems:"center",justifyContent:"center",marginBottom:8}}>
+        <Icon name={icon} size={15} color="#fff"/>
+      </div>
+      <div style={{fontSize:12,color:"#9c8a73"}}>{label}</div>
+      <div className="fraunces" style={{fontSize:18,fontWeight:700}}>{value}</div>
+      {sub && <div style={{fontSize:11,color:"#9c8a73"}}>{sub}</div>}
+    </div>
+  );
+}
+function RowCard({title,sub,right,sub2,onDel}){
+  return (
+    <div style={{background:"#fff",border:`1px solid ${C.line}`,borderRadius:10,padding:"10px 12px",display:"flex",alignItems:"center",gap:10}}>
+      <div style={{flex:1,minWidth:0}}>
+        <div style={{fontSize:14,fontWeight:600}}>{title}</div>
+        {sub && <div style={{fontSize:12,color:"#9c8a73"}}>{sub}</div>}
+      </div>
+      <div style={{textAlign:"right",flexShrink:0}}>
+        <div style={{fontWeight:700,fontSize:14}}>{right}</div>
+        {sub2 && <div style={{fontSize:12,color:"#9c8a73"}}>{sub2}</div>}
+      </div>
+      <button onClick={onDel} style={{background:"transparent",border:"none",color:"#c4b69e",padding:4,flexShrink:0}}><Icon name="Trash2" size={15} color="#c4b69e"/></button>
+    </div>
+  );
+}
+function Warn({msg}){
+  return <div style={{display:"flex",alignItems:"center",gap:4,fontSize:12,color:C.rust,marginTop:4}}><Icon name="AlertTriangle" size={13} color={C.rust}/> {msg}</div>;
+}
+
+function ListTab({title,sub,onAdd,addLabel,search,setSearch,rows,empty,renderRow}){
+  return (
+    <div>
+      <div className="fraunces" style={{fontSize:15,fontWeight:700,marginBottom:2}}>{title}</div>
+      <div style={{fontSize:12,color:"#9c8a73",marginBottom:12}}>{sub}</div>
+      <div style={{display:"flex",gap:8,marginBottom:14}}>
+        <div style={{flex:1,display:"flex",alignItems:"center",background:"#fff",border:`1px solid ${C.line}`,borderRadius:10,padding:"8px 10px",gap:8}}>
+          <Icon name="Search" size={16} color="#9c8a73"/>
+          <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search..." style={{border:"none",outline:"none",flex:1,fontSize:14,background:"transparent"}}/>
+        </div>
+        <button onClick={onAdd} style={{background:C.brown,color:C.cream,border:"none",borderRadius:10,padding:"0 14px",display:"flex",alignItems:"center",gap:6,fontWeight:600,fontSize:13,whiteSpace:"nowrap"}}>
+          <Icon name="Plus" size={16} color={C.cream}/> {addLabel}
+        </button>
+      </div>
+      {rows.length===0 && <EmptyBox text={empty}/>}
+      <div style={{display:"flex",flexDirection:"column",gap:8}}>{rows.map(renderRow)}</div>
+    </div>
+  );
+}
+
+// ── Dashboard ─────────────────────────────────────────────────────────────────
+function Dashboard({huskStock,fibreBales,restingC,readyC,dustStock,ccpStock,spendHusk,spendCure,spendDustPurchase,expTotal,revenue,profit,data}){
+  const recent=[
+    ...data.purchases.map(x=>({...x,kind:"purchase"})),
+    ...data.fibreBatches.map(x=>({...x,kind:"fibre"})),
+    ...data.dustBatches.map(x=>({...x,kind:"dust"})),
+    ...data.curingBatches.map(x=>({...x,kind:"cure"})),
+    ...data.cocopeatBatches.map(x=>({...x,kind:"ccp"})),
+    ...data.fibreSales.map(x=>({...x,kind:"fibreSale"})),
+    ...data.cocopeatSales.map(x=>({...x,kind:"ccpSale"})),
+    ...data.rawDustSales.map(x=>({...x,kind:"rawSale"})),
+    ...data.expenses.map(x=>({...x,kind:"expense"})),
+    ...data.dustPurchases.map(x=>({...x,kind:"dustPurchase"})),
+  ].sort((a,b)=>b.ts-a.ts).slice(0,12);
+
+  const actMap={
+    purchase:{icon:"Truck",bg:"#f6ecd9",ic:"#9a7434",t:x=>`Bought husk · ${x.supplier}`,r:x=>`+${x.count.toLocaleString()} husks`,rc:C.moss},
+    fibre:{icon:"Factory",bg:"#f3ece1",ic:C.brown,t:_=>"Fibre batch",r:x=>`+${x.bales} bales`},
+    dust:{icon:"Box",bg:"#ece4f3",ic:C.plum,t:_=>"Dust batch loaded",r:x=>`+${x.containers} cont.`},
+    cure:{icon:"Droplet",bg:"#e3eef6",ic:"#3a7ca5",t:_=>"Dry dust collected",r:x=>`+${x.weightKg} kg`},
+    ccp:{icon:"Box",bg:"#e7efe3",ic:C.moss,t:_=>"Cocopeat blocks made",r:x=>`+${x.outputKg} kg`},
+    fibreSale:{icon:"ShoppingCart",bg:"#f6e3da",ic:C.rust,t:x=>`Sold fibre · ${x.customer}`,r:x=>`-${x.bales} bales`,rc:C.rust},
+    ccpSale:{icon:"ShoppingCart",bg:"#f6e3da",ic:C.rust,t:x=>`Sold cocopeat · ${x.customer}`,r:x=>`-${x.kg} kg`,rc:C.rust},
+    rawSale:{icon:"ShoppingCart",bg:"#f6e3da",ic:C.rust,t:x=>`Sold raw dust · ${x.customer}`,r:x=>`-${x.containers} cont.`,rc:C.rust},
+    expense:{icon:"Wallet",bg:"#f6e3da",ic:C.rust,t:x=>`${x.category} expense`,r:x=>money(x.amount),rc:C.rust},
+    dustPurchase:{icon:"ShoppingBag",bg:"#e3eef6",ic:"#3a7ca5",t:x=>`Bought cured dust · ${x.supplier}`,r:x=>`+${x.weightKg} kg`,rc:C.moss},
+  };
+
+  return (
+    <div>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:10}}>
+        <StockCard icon="Truck" label="Husk stock" value={huskStock.toLocaleString()} sub="husks" color={C.tan}/>
+        <StockCard icon="Factory" label="Coir fibre" value={fibreBales} sub="bales" color={C.brown}/>
+        <StockCard icon="Clock" label="Dust resting/ready" value={`${restingC} / ${readyC}`} sub="resting / ready" color={C.plum}/>
+        <StockCard icon="Box" label="Cocopeat" value={ccpStock.toLocaleString()} sub="kg" color={C.moss}/>
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:16}}>
+        <StockCard icon="Droplet" label="Dry dust" value={dustStock.toLocaleString()} sub="kg" color="#9a7434"/>
+        <StockCard icon="TrendingUp" label="Net profit" value={money(profit)} sub="all-time" color={profit>=0?C.moss:C.rust}/>
+      </div>
+      <div style={{display:"flex",gap:8,marginBottom:16,flexWrap:"wrap"}}>
+        <SummaryPill label="Husk spend" value={money(spendHusk)} color={C.rust}/>
+        <SummaryPill label="Cured dust purchased" value={money(spendDustPurchase)} color={C.rust}/>
+        <SummaryPill label="Curing labor" value={money(spendCure)} color={C.rust}/>
+        <SummaryPill label="Other expenses" value={money(expTotal)} color={C.rust}/>
+        <SummaryPill label="Revenue" value={money(revenue)} color={C.moss}/>
+      </div>
+      <div className="fraunces" style={{fontSize:15,fontWeight:700,marginBottom:8}}>Recent activity</div>
+      {recent.length===0 && <EmptyBox text="Nothing logged yet. Start with a husk purchase."/>}
+      <div style={{display:"flex",flexDirection:"column",gap:8}}>
+        {recent.map(r=>{
+          const m=actMap[r.kind]; if(!m) return null;
+          return (
+            <div key={r.id} style={{background:"#fff",border:`1px solid ${C.line}`,borderRadius:10,padding:"10px 12px",display:"flex",alignItems:"center",gap:10}}>
+              <div style={{width:30,height:30,borderRadius:8,background:m.bg,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+                <Icon name={m.icon} size={15} color={m.ic}/>
+              </div>
+              <div style={{flex:1,minWidth:0}}>
+                <div style={{fontSize:13,fontWeight:600}}>{m.t(r)}</div>
+                <div style={{fontSize:12,color:"#9c8a73"}}>{r.date}</div>
+              </div>
+              <div style={{fontWeight:700,fontSize:13,color:m.rc||C.ink,flexShrink:0}}>{m.r(r)}</div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ── Dust Tab ──────────────────────────────────────────────────────────────────
+function DustTab({huskStock,restingC,readyC,dustStock,dustBatches,curingBatches,rawDustSales,dustPurchases,dustOpening,dustOpeningKg,onLoadDust,onCure,onSellRaw,onBuyDust,onSetOpening,removeRow}){
+  return (
+    <div>
+      <div className="fraunces" style={{fontSize:15,fontWeight:700,marginBottom:2}}>Coir Dust & Curing</div>
+      <div style={{fontSize:12,color:"#9c8a73",marginBottom:12}}>{HUSK_PER_CONT.toLocaleString()} husks = 1 container (5×6×10) · rests {REST_DAYS} days</div>
+      <div style={{display:"flex",gap:8,marginBottom:14,flexWrap:"wrap"}}>
+        <SummaryPill label="Resting" value={`${restingC.length} cont.`} color={C.plum}/>
+        <SummaryPill label="Ready to cure" value={`${readyC.length} cont.`} color={C.moss}/>
+        <SummaryPill label="Dry dust stock" value={`${dustStock.toLocaleString()} kg`} color="#9a7434"/>
+      </div>
+      <div style={{display:"flex",gap:8,marginBottom:18,flexWrap:"wrap"}}>
+        <button onClick={onLoadDust} style={{flex:"1 1 120px",background:C.brown,color:C.cream,border:"none",borderRadius:10,padding:"10px 0",fontWeight:600,fontSize:12,display:"flex",alignItems:"center",justifyContent:"center",gap:5}}>
+          <Icon name="Plus" size={13} color={C.cream}/> Load dust batch
+        </button>
+        <button onClick={onBuyDust} style={{flex:"1 1 120px",background:"#3a7ca5",color:"#fff",border:"none",borderRadius:10,padding:"10px 0",fontWeight:600,fontSize:12,display:"flex",alignItems:"center",justifyContent:"center",gap:5}}>
+          <Icon name="ShoppingBag" size={13} color="#fff"/> Buy cured dust
+        </button>
+        <button onClick={onSetOpening} style={{flex:"1 1 120px",background:"#9a7434",color:"#fff",border:"none",borderRadius:10,padding:"10px 0",fontWeight:600,fontSize:12,display:"flex",alignItems:"center",justifyContent:"center",gap:5}}>
+          <Icon name="Archive" size={13} color="#fff"/> {dustOpeningKg>0?"Edit opening stock":"Set opening stock"}
+        </button>
+        <button onClick={onCure} disabled={readyC.length===0} style={{flex:"1 1 120px",background:readyC.length?"#5c7a52":"#d8cdb9",color:"#fff",border:"none",borderRadius:10,padding:"10px 0",fontWeight:600,fontSize:12,display:"flex",alignItems:"center",justifyContent:"center",gap:5}}>
+          <Icon name="Droplet" size={13} color="#fff"/> Cure & collect
+        </button>
+        <button onClick={onSellRaw} disabled={(restingC.length+readyC.length)===0} style={{flex:"1 1 120px",background:(restingC.length+readyC.length)?C.rust:"#d8cdb9",color:"#fff",border:"none",borderRadius:10,padding:"10px 0",fontWeight:600,fontSize:12,display:"flex",alignItems:"center",justifyContent:"center",gap:5}}>
+          <Icon name="ShoppingCart" size={13} color="#fff"/> Sell raw
+        </button>
+      </div>
+      <div className="fraunces" style={{fontSize:14,fontWeight:700,marginBottom:8}}>Opening stock (existing cured dust)</div>
+      {dustOpeningKg===0
+        ? <div style={{background:"#fff",border:`1px dashed ${C.line}`,borderRadius:10,padding:"12px",fontSize:13,color:"#9c8a73",marginBottom:18}}>
+            Not set — tap "Set opening stock" above to enter your current cured dust on hand.
+          </div>
+        : <div style={{background:"#fff",border:`1px solid ${C.line}`,borderRadius:10,padding:"12px 14px",display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:18}}>
+            <div>
+              <div style={{fontSize:14,fontWeight:600}}>Existing cured dust</div>
+              <div style={{fontSize:12,color:"#9c8a73"}}>{dustOpening[0]?.note||"Opening balance"}</div>
+            </div>
+            <div style={{fontWeight:700,fontSize:16,color:"#9a7434"}}>{dustOpeningKg.toLocaleString()} kg</div>
+          </div>
+      }
+      <div className="fraunces" style={{fontSize:14,fontWeight:700,marginBottom:8}}>Cured dust purchased (outside)</div>
+      {dustPurchases.length===0 && <EmptyBox text="No cured dust purchases yet."/>}
+      <div style={{display:"flex",flexDirection:"column",gap:8,marginBottom:18}}>
+        {dustPurchases.map(p=><RowCard key={p.id} title={p.supplier} sub={`${p.date}${p.note?" · "+p.note:""}`} right={`${p.weightKg} kg`} sub2={money(p.amount)} onDel={()=>removeRow("dustPurchases",p.id)}/>)}
+      </div>
+      <div className="fraunces" style={{fontSize:14,fontWeight:700,marginBottom:8}}>Dust batches (from husk)</div>
+      {dustBatches.length===0 && <EmptyBox text="No dust batches yet."/>}
+      <div style={{display:"flex",flexDirection:"column",gap:8,marginBottom:18}}>
+        {dustBatches.map(b=><RowCard key={b.id} title={`${b.huskUsed.toLocaleString()} husks`} sub={b.date} right={`${b.containers} cont.`} onDel={()=>removeRow("dustBatches",b.id)}/>)}
+      </div>
+      <div className="fraunces" style={{fontSize:14,fontWeight:700,marginBottom:8}}>Curing & collection log</div>
+      {curingBatches.length===0 && <EmptyBox text="No curing batches yet."/>}
+      <div style={{display:"flex",flexDirection:"column",gap:8,marginBottom:18}}>
+        {curingBatches.map(b=><RowCard key={b.id} title={`${b.containersUsed} cont. cured`} sub={`${b.date} · ₹${b.rate}/kg`} right={`${b.weightKg} kg`} sub2={`Labor: ${money(b.laborCost)}`} onDel={()=>removeRow("curingBatches",b.id)}/>)}
+      </div>
+      <div className="fraunces" style={{fontSize:14,fontWeight:700,marginBottom:8}}>Raw dust sold direct</div>
+      {rawDustSales.length===0 && <EmptyBox text="No raw dust sales yet."/>}
+      <div style={{display:"flex",flexDirection:"column",gap:8}}>
+        {rawDustSales.map(s=><RowCard key={s.id} title={s.customer} sub={s.date} right={`${s.containers} cont.`} sub2={money(s.amount)} onDel={()=>removeRow("rawDustSales",s.id)}/>)}
+      </div>
+    </div>
+  );
+}
+
+// ── Sales Tab ─────────────────────────────────────────────────────────────────
+function SalesTab({fibreBales,ccpStock,activeConts,fibreSales,ccpSales,rawSales,search,setSearch,onFibre,onCcp,onRaw,removeRow}){
+  const q=search.toLowerCase();
+  return (
+    <div>
+      <div className="fraunces" style={{fontSize:15,fontWeight:700,marginBottom:2}}>Sales</div>
+      <div style={{fontSize:12,color:"#9c8a73",marginBottom:12}}>Fibre: {fibreBales} bales · Cocopeat: {ccpStock.toLocaleString()} kg · Raw containers: {activeConts}</div>
+      <div style={{display:"flex",alignItems:"center",background:"#fff",border:`1px solid ${C.line}`,borderRadius:10,padding:"8px 10px",gap:8,marginBottom:14}}>
+        <Icon name="Search" size={16} color="#9c8a73"/>
+        <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search customer..." style={{border:"none",outline:"none",flex:1,fontSize:14,background:"transparent"}}/>
+      </div>
+      <div style={{display:"flex",gap:8,marginBottom:18,flexWrap:"wrap"}}>
+        <button onClick={onFibre} style={{flex:"1 1 130px",background:C.brown,color:C.cream,border:"none",borderRadius:10,padding:"10px 0",fontWeight:600,fontSize:12}}>+ Fibre sale (bales)</button>
+        <button onClick={onCcp} style={{flex:"1 1 130px",background:C.moss,color:"#fff",border:"none",borderRadius:10,padding:"10px 0",fontWeight:600,fontSize:12}}>+ Cocopeat sale (kg)</button>
+        <button onClick={onRaw} style={{flex:"1 1 130px",background:C.rust,color:"#fff",border:"none",borderRadius:10,padding:"10px 0",fontWeight:600,fontSize:12}}>+ Raw dust sale</button>
+      </div>
+      <div className="fraunces" style={{fontSize:14,fontWeight:700,marginBottom:8}}>Coir fibre (35kg bales)</div>
+      {fibreSales.filter(s=>s.customer.toLowerCase().includes(q)).length===0 && <EmptyBox text="No fibre sales yet."/>}
+      <div style={{display:"flex",flexDirection:"column",gap:8,marginBottom:18}}>
+        {fibreSales.filter(s=>s.customer.toLowerCase().includes(q)).map(s=><RowCard key={s.id} title={s.customer} sub={s.date} right={`${s.bales} bales`} sub2={money(s.amount)} onDel={()=>removeRow("fibreSales",s.id)}/>)}
+      </div>
+      <div className="fraunces" style={{fontSize:14,fontWeight:700,marginBottom:8}}>Cocopeat (kg)</div>
+      {ccpSales.filter(s=>s.customer.toLowerCase().includes(q)).length===0 && <EmptyBox text="No cocopeat sales yet."/>}
+      <div style={{display:"flex",flexDirection:"column",gap:8,marginBottom:18}}>
+        {ccpSales.filter(s=>s.customer.toLowerCase().includes(q)).map(s=><RowCard key={s.id} title={s.customer} sub={s.date} right={`${s.kg} kg`} sub2={money(s.amount)} onDel={()=>removeRow("cocopeatSales",s.id)}/>)}
+      </div>
+      <div className="fraunces" style={{fontSize:14,fontWeight:700,marginBottom:8}}>Raw dust (container)</div>
+      {rawSales.filter(s=>s.customer.toLowerCase().includes(q)).length===0 && <EmptyBox text="No raw dust sales yet."/>}
+      <div style={{display:"flex",flexDirection:"column",gap:8}}>
+        {rawSales.filter(s=>s.customer.toLowerCase().includes(q)).map(s=><RowCard key={s.id} title={s.customer} sub={s.date} right={`${s.containers} cont.`} sub2={money(s.amount)} onDel={()=>removeRow("rawDustSales",s.id)}/>)}
+      </div>
+    </div>
+  );
+}
+
+// ── Expenses Tab ──────────────────────────────────────────────────────────────
+function ExpensesTab({expenses,expByCat,expTotal,onAdd,removeRow}){
+  return (
+    <div>
+      <div className="fraunces" style={{fontSize:15,fontWeight:700,marginBottom:2}}>Expenses</div>
+      <div style={{fontSize:12,color:"#9c8a73",marginBottom:12}}>Total: {money(expTotal)}</div>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:16}}>
+        {expByCat.map(c=>(
+          <div key={c.id} style={{background:"#fff",border:`1px solid ${C.line}`,borderRadius:10,padding:"10px 12px",display:"flex",alignItems:"center",gap:8}}>
+            <div style={{width:26,height:26,borderRadius:7,background:c.color,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+              <Icon name={c.icon} size={14} color="#fff"/>
+            </div>
+            <div>
+              <div style={{fontSize:11,color:"#9c8a73"}}>{c.id}</div>
+              <div style={{fontSize:14,fontWeight:700}}>{money(c.total)}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+      <button onClick={onAdd} style={{width:"100%",background:C.brown,color:C.cream,border:"none",borderRadius:10,padding:"12px 0",fontWeight:600,fontSize:14,display:"flex",alignItems:"center",justifyContent:"center",gap:6,marginBottom:16}}>
+        <Icon name="Plus" size={16} color={C.cream}/> Log expense
+      </button>
+      {expenses.length===0 && <EmptyBox text="No expenses yet."/>}
+      <div style={{display:"flex",flexDirection:"column",gap:8}}>
+        {expenses.map(e=><RowCard key={e.id} title={e.category} sub={`${e.date}${e.note?" · "+e.note:""}`} right={money(e.amount)} onDel={()=>removeRow("expenses",e.id)}/>)}
+      </div>
+    </div>
+  );
+}
+
+// ── Billing Tab ───────────────────────────────────────────────────────────────
+function BillingTab({invoices,onAdd,removeRow}){
+  const [printing,setPrinting]=useState(null);
+  return (
+    <div>
+      <div className="fraunces" style={{fontSize:15,fontWeight:700,marginBottom:2}}>Billing & E-way Bill</div>
+      <div style={{fontSize:12,color:"#9c8a73",marginBottom:12}}>GST-ready tax invoices with e-way bill fields. Print &amp; manually enter on ewaybillgst.gov.in.</div>
+      <button onClick={onAdd} style={{width:"100%",background:C.brown,color:C.cream,border:"none",borderRadius:10,padding:"12px 0",fontWeight:600,fontSize:14,display:"flex",alignItems:"center",justifyContent:"center",gap:6,marginBottom:16}}>
+        <Icon name="Plus" size={16} color={C.cream}/> New invoice
+      </button>
+      {invoices.length===0 && <EmptyBox text="No invoices yet."/>}
+      <div style={{display:"flex",flexDirection:"column",gap:8}}>
+        {invoices.map(inv=>(
+          <div key={inv.id} style={{background:"#fff",border:`1px solid ${C.line}`,borderRadius:10,padding:"10px 12px"}}>
+            <div style={{display:"flex",alignItems:"center",gap:10}}>
+              <div style={{flex:1,minWidth:0}}>
+                <div style={{fontSize:14,fontWeight:700}}>{inv.invoiceNo} · {inv.buyerName}</div>
+                <div style={{fontSize:12,color:"#9c8a73"}}>{inv.date} · Vehicle {inv.vehicleNo||"—"}</div>
+              </div>
+              <div style={{fontWeight:700,fontSize:14}}>{money(inv.items.reduce((s,i)=>s+i.qty*i.rate,0))}</div>
+            </div>
+            <div style={{display:"flex",gap:8,marginTop:10}}>
+              <button onClick={()=>setPrinting(inv)} style={{flex:1,background:"#3a7ca5",color:"#fff",border:"none",borderRadius:8,padding:"8px 0",fontWeight:600,fontSize:13,display:"flex",alignItems:"center",justifyContent:"center",gap:6}}>
+                <Icon name="Printer" size={14} color="#fff"/> View / Print
+              </button>
+              <button onClick={()=>removeRow("invoices",inv.id)} style={{background:"transparent",border:"none",color:"#c4b69e",padding:"0 6px"}}>
+                <Icon name="Trash2" size={15} color="#c4b69e"/>
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+      {printing && <PrintModal inv={printing} onClose={()=>setPrinting(null)}/>}
+    </div>
+  );
+}
+
+function PrintModal({inv,onClose}){
+  const sub=inv.items.reduce((s,i)=>s+i.qty*i.rate,0);
+  function doPrint(){
+    const w=window.open("","_blank","width=720,height=900");
+    const content=document.getElementById("inv-print").innerHTML;
+    w.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@700&family=Inter:wght@400;600;700&display=swap" rel="stylesheet"><style>*{box-sizing:border-box;margin:0;padding:0;font-family:Inter,sans-serif;font-size:13px;color:#2B2118;} .fraunces{font-family:Fraunces,serif;} table{border-collapse:collapse;width:100%;} th,td{padding:6px 4px;border-bottom:1px solid #e0d5c0;text-align:left;} th{font-weight:700;} .right{text-align:right;} body{padding:32px;background:#fff;}</style></head><body>${content}<script>window.onload=()=>{window.print();window.close();}<\/script></body></html>`);
+    w.document.close();
+  }
+  return (
+    <div style={{position:"fixed",inset:0,background:"rgba(43,33,24,0.55)",zIndex:60,display:"flex",alignItems:"center",justifyContent:"center",padding:16}} onClick={onClose}>
+      <div onClick={e=>e.stopPropagation()} style={{background:"#fff",width:"100%",maxWidth:520,maxHeight:"90vh",overflowY:"auto",borderRadius:12,padding:22,fontSize:13}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
+          <div>
+            <div className="fraunces" style={{fontSize:18,fontWeight:700}}>Tax Invoice</div>
+            <div style={{color:"#9c8a73"}}>{inv.invoiceNo} · {inv.date}</div>
+          </div>
+          <button onClick={onClose} style={{background:"transparent",border:"none",color:"#9c8a73"}}><Icon name="X" size={20} color="#9c8a73"/></button>
+        </div>
+        <div id="inv-print">
+          <div style={{marginBottom:10}}>
+            <div className="fraunces" style={{fontSize:16,fontWeight:700,marginBottom:4}}>KMMR Industries</div>
+          </div>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:14,borderTop:`1px solid ${C.line}`,borderBottom:`1px solid ${C.line}`,padding:"12px 0"}}>
+            <div>
+              <div style={{fontWeight:700,marginBottom:2}}>Seller</div>
+              <div>{inv.sellerName||"KMMR Industries"}</div>
+              <div style={{color:"#9c8a73"}}>GSTIN: {inv.sellerGstin||"—"}</div>
+            </div>
+            <div>
+              <div style={{fontWeight:700,marginBottom:2}}>Buyer</div>
+              <div>{inv.buyerName}</div>
+              <div style={{color:"#9c8a73"}}>GSTIN: {inv.buyerGstin||"—"}</div>
+              <div style={{color:"#9c8a73"}}>{inv.buyerAddress||""}</div>
+            </div>
+          </div>
+          <table style={{marginBottom:14}}>
+            <thead>
+              <tr>
+                <th>Item</th><th>HSN</th><th style={{textAlign:"right"}}>Qty</th><th style={{textAlign:"right"}}>Rate</th><th style={{textAlign:"right"}}>Amount</th>
+              </tr>
+            </thead>
+            <tbody>
+              {inv.items.map((it,i)=>(
+                <tr key={i}>
+                  <td>{it.name}</td><td>{it.hsn||"—"}</td>
+                  <td style={{textAlign:"right"}}>{it.qty} {it.unit}</td>
+                  <td style={{textAlign:"right"}}>{money(it.rate)}</td>
+                  <td style={{textAlign:"right"}}>{money(it.qty*it.rate)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div style={{textAlign:"right",fontWeight:700,fontSize:15,marginBottom:16}}>Total: {money(sub)}</div>
+          <div style={{fontWeight:700,marginBottom:6}}>E-way Bill Details</div>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:6,color:"#5a4d3c",fontSize:12}}>
+            <div>Mode: {inv.transportMode||"—"}</div>
+            <div>Vehicle: {inv.vehicleNo||"—"}</div>
+            <div>Transporter: {inv.transporterName||"—"}</div>
+            <div>Distance: {inv.distanceKm?`${inv.distanceKm} km`:"—"}</div>
+            <div>From: {inv.fromPlace||"—"}</div>
+            <div>To: {inv.toPlace||"—"}</div>
+          </div>
+        </div>
+        <button onClick={doPrint} style={{width:"100%",background:C.brown,color:C.cream,border:"none",borderRadius:8,padding:"12px 0",fontWeight:700,fontSize:14,marginTop:18,display:"flex",alignItems:"center",justifyContent:"center",gap:8}}>
+          <Icon name="Printer" size={16} color={C.cream}/> Print Invoice
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ── Modal Shell ───────────────────────────────────────────────────────────────
+function Shell({title,onClose,children}){
+  return (
+    <div style={{position:"fixed",inset:0,background:"rgba(43,33,24,0.45)",display:"flex",alignItems:"flex-end",justifyContent:"center",zIndex:50}} onClick={onClose}>
+      <div onClick={e=>e.stopPropagation()} style={{background:"#fff",width:"100%",maxWidth:480,borderRadius:"16px 16px 0 0",padding:20,paddingBottom:28,maxHeight:"88vh",overflowY:"auto"}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+          <div className="fraunces" style={{fontSize:18,fontWeight:700}}>{title}</div>
+          <button onClick={onClose} style={{background:"transparent",border:"none",color:"#9c8a73"}}><Icon name="X" size={20} color="#9c8a73"/></button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+// ── Modals ────────────────────────────────────────────────────────────────────
+function PurchaseModal({onClose,onSave}){
+  const [supplier,setSupplier]=useState("");
+  const [count,setCount]=useState("");
+  const [rate,setRate]=useState("");
+  const [date,setDate]=useState(tod());
+  const [note,setNote]=useState("");
+  const amount=(Number(count)||0)*(Number(rate)||0);
+  const valid=supplier.trim()&&Number(count)>0;
+  return (
+    <Shell title="Log Husk Purchase" onClose={onClose}>
+      <div style={{display:"flex",flexDirection:"column",gap:12}}>
+        <div><label style={lS}>Supplier</label><input style={iS} value={supplier} onChange={e=>setSupplier(e.target.value)} placeholder="e.g. Kannan Coconut Traders" autoFocus/></div>
+        <div style={{display:"flex",gap:10}}>
+          <div style={{flex:1}}><label style={lS}>No. of husks</label><input style={iS} type="number" min="0" value={count} onChange={e=>setCount(e.target.value)} placeholder="0"/></div>
+          <div style={{flex:1}}><label style={lS}>Rate / husk (₹)</label><input style={iS} type="number" min="0" step="0.01" value={rate} onChange={e=>setRate(e.target.value)} placeholder="0"/></div>
+        </div>
+        <div style={{fontSize:13,color:"#9c8a73"}}>Amount: <strong style={{color:C.ink}}>{money(amount)}</strong></div>
+        <div><label style={lS}>Date</label><input style={iS} type="date" value={date} onChange={e=>setDate(e.target.value)}/></div>
+        <div><label style={lS}>Note (optional)</label><input style={iS} value={note} onChange={e=>setNote(e.target.value)} placeholder="Truck no. / quality"/></div>
+        <button onClick={()=>valid&&onSave({supplier:supplier.trim(),count:Number(count),rate:Number(rate)||0,amount,date,note})} disabled={!valid} style={sBtn(valid)}>Save purchase</button>
+      </div>
+    </Shell>
+  );
+}
+
+function FibreBatchModal({husk,onClose,onSave}){
+  const [used,setUsed]=useState("");
+  const [date,setDate]=useState(tod());
+  const [note,setNote]=useState("");
+  const n=Number(used)||0;
+  const bales=Math.floor(n/HUSK_PER_BALE);
+  const over=n>husk;
+  const valid=n>0&&!over;
+  return (
+    <Shell title="Log Fibre Batch" onClose={onClose}>
+      <div style={{display:"flex",flexDirection:"column",gap:12}}>
+        <div style={{fontSize:13,color:"#9c8a73"}}>Husk available: <strong style={{color:C.ink}}>{husk.toLocaleString()}</strong> · {HUSK_PER_BALE} husks = 1 bale ({BALE_KG}kg)</div>
+        <div>
+          <label style={lS}>Husks used</label>
+          <input style={iS} type="number" min="0" value={used} onChange={e=>setUsed(e.target.value)} autoFocus/>
+          {over && <Warn msg="Exceeds husk stock"/>}
+        </div>
+        <div style={{fontSize:13,color:"#9c8a73"}}>Output: <strong style={{color:C.ink}}>{bales} bales</strong> ({bales*BALE_KG} kg)</div>
+        <div><label style={lS}>Date</label><input style={iS} type="date" value={date} onChange={e=>setDate(e.target.value)}/></div>
+        <div><label style={lS}>Note (optional)</label><input style={iS} value={note} onChange={e=>setNote(e.target.value)}/></div>
+        <button onClick={()=>valid&&onSave({huskUsed:n,bales,date,note})} disabled={!valid} style={sBtn(valid)}>Save batch</button>
+      </div>
+    </Shell>
+  );
+}
+
+function DustBatchModal({husk,onClose,onSave}){
+  const [used,setUsed]=useState("");
+  const [date,setDate]=useState(tod());
+  const [note,setNote]=useState("");
+  const n=Number(used)||0;
+  const containers=Math.floor(n/HUSK_PER_CONT);
+  const over=n>husk;
+  const valid=n>0&&!over;
+  return (
+    <Shell title="Load Dust Batch" onClose={onClose}>
+      <div style={{display:"flex",flexDirection:"column",gap:12}}>
+        <div style={{fontSize:13,color:"#9c8a73"}}>Husk available: <strong style={{color:C.ink}}>{husk.toLocaleString()}</strong> · {HUSK_PER_CONT.toLocaleString()} husks = 1 container</div>
+        <div>
+          <label style={lS}>Husks used</label>
+          <input style={iS} type="number" min="0" value={used} onChange={e=>setUsed(e.target.value)} autoFocus/>
+          {over && <Warn msg="Exceeds husk stock"/>}
+        </div>
+        <div style={{fontSize:13,color:"#9c8a73"}}>Output: <strong style={{color:C.ink}}>{containers} container(s)</strong> — starts {REST_DAYS}-day rest</div>
+        <div><label style={lS}>Date</label><input style={iS} type="date" value={date} onChange={e=>setDate(e.target.value)}/></div>
+        <div><label style={lS}>Note (optional)</label><input style={iS} value={note} onChange={e=>setNote(e.target.value)}/></div>
+        <button onClick={()=>valid&&onSave({huskUsed:n,containers,date,note})} disabled={!valid} style={sBtn(valid)}>Save batch</button>
+      </div>
+    </Shell>
+  );
+}
+
+function CureModal({ready,resting,total,onClose,onSave}){
+  const [conts,setConts]=useState("");
+  const [wt,setWt]=useState("");
+  const [rate,setRate]=useState("1");
+  const [date,setDate]=useState(tod());
+  const [note,setNote]=useState("");
+  const c=Number(conts)||0;
+  const over=c>total;
+  const labor=(Number(wt)||0)*(Number(rate)||0);
+  const valid=c>0&&Number(wt)>0&&!over;
+  return (
+    <Shell title="Cure & Collect Dry Dust" onClose={onClose}>
+      <div style={{display:"flex",flexDirection:"column",gap:12}}>
+        <div style={{fontSize:13,color:"#9c8a73"}}>Ready: <strong style={{color:C.ink}}>{ready}</strong> · Resting: <strong style={{color:C.ink}}>{resting}</strong></div>
+        <div>
+          <label style={lS}>Containers used</label>
+          <input style={iS} type="number" min="0" value={conts} onChange={e=>setConts(e.target.value)} autoFocus/>
+          {over && <Warn msg="Not enough containers"/>}
+        </div>
+        <div><label style={lS}>Dry dust collected (kg, weighed)</label><input style={iS} type="number" min="0" value={wt} onChange={e=>setWt(e.target.value)}/></div>
+        <div><label style={lS}>Collection rate (₹/kg)</label><input style={iS} type="number" min="0" step="0.1" value={rate} onChange={e=>setRate(e.target.value)}/></div>
+        <div style={{fontSize:13,color:"#9c8a73"}}>Labor cost: <strong style={{color:C.ink}}>{money(labor)}</strong></div>
+        <div><label style={lS}>Date</label><input style={iS} type="date" value={date} onChange={e=>setDate(e.target.value)}/></div>
+        <div><label style={lS}>Note (optional)</label><input style={iS} value={note} onChange={e=>setNote(e.target.value)} placeholder="Collector name"/></div>
+        <button onClick={()=>valid&&onSave({containersUsed:c,weightKg:Number(wt),rate:Number(rate)||0,date,note})} disabled={!valid} style={sBtn(valid,"#3a7ca5")}>Save & collect</button>
+      </div>
+    </Shell>
+  );
+}
+
+function SellRawModal({active,onClose,onSave}){
+  const [customer,setCustomer]=useState("");
+  const [conts,setConts]=useState("");
+  const [rate,setRate]=useState("");
+  const [date,setDate]=useState(tod());
+  const [note,setNote]=useState("");
+  const c=Number(conts)||0;
+  const amount=c*(Number(rate)||0);
+  const over=c>active;
+  const valid=customer.trim()&&c>0&&!over;
+  return (
+    <Shell title="Sell Raw Dust (Uncured)" onClose={onClose}>
+      <div style={{display:"flex",flexDirection:"column",gap:12}}>
+        <div style={{fontSize:13,color:"#9c8a73"}}>Containers available: <strong style={{color:C.ink}}>{active}</strong></div>
+        <div><label style={lS}>Buyer</label><input style={iS} value={customer} onChange={e=>setCustomer(e.target.value)} placeholder="Buyer name" autoFocus/></div>
+        <div style={{display:"flex",gap:10}}>
+          <div style={{flex:1}}>
+            <label style={lS}>Containers</label>
+            <input style={iS} type="number" min="0" value={conts} onChange={e=>setConts(e.target.value)}/>
+            {over && <Warn msg="Not enough stock"/>}
+          </div>
+          <div style={{flex:1}}><label style={lS}>Rate / container (₹)</label><input style={iS} type="number" min="0" value={rate} onChange={e=>setRate(e.target.value)}/></div>
+        </div>
+        <div style={{fontSize:13,color:"#9c8a73"}}>Amount: <strong style={{color:C.ink}}>{money(amount)}</strong></div>
+        <div><label style={lS}>Date</label><input style={iS} type="date" value={date} onChange={e=>setDate(e.target.value)}/></div>
+        <div><label style={lS}>Note (optional)</label><input style={iS} value={note} onChange={e=>setNote(e.target.value)}/></div>
+        <button onClick={()=>valid&&onSave({customer:customer.trim(),containers:c,rate:Number(rate)||0,amount,date,note})} disabled={!valid} style={sBtn(valid,C.rust)}>Save sale</button>
+      </div>
+    </Shell>
+  );
+}
+
+function CcpBatchModal({dustStock,onClose,onSave}){
+  const [used,setUsed]=useState("");
+  const [out,setOut]=useState("");
+  const [date,setDate]=useState(tod());
+  const [note,setNote]=useState("");
+  const u=Number(used)||0;
+  const over=u>dustStock;
+  const valid=u>0&&Number(out)>0&&!over;
+  return (
+    <Shell title="Log Cocopeat Block Batch" onClose={onClose}>
+      <div style={{display:"flex",flexDirection:"column",gap:12}}>
+        <div style={{fontSize:13,color:"#9c8a73"}}>Dry dust available: <strong style={{color:C.ink}}>{dustStock.toLocaleString()} kg</strong> · {KG_BLOCK}kg blocks</div>
+        <div>
+          <label style={lS}>Dry dust used (kg)</label>
+          <input style={iS} type="number" min="0" value={used} onChange={e=>{setUsed(e.target.value);if(!out)setOut(e.target.value);}} autoFocus/>
+          {over && <Warn msg="Exceeds dry dust stock"/>}
+        </div>
+        <div><label style={lS}>Cocopeat output (kg)</label><input style={iS} type="number" min="0" value={out} onChange={e=>setOut(e.target.value)}/></div>
+        <div style={{fontSize:13,color:"#9c8a73"}}>≈ {Math.floor((Number(out)||0)/KG_BLOCK)} blocks of {KG_BLOCK}kg</div>
+        <div><label style={lS}>Date</label><input style={iS} type="date" value={date} onChange={e=>setDate(e.target.value)}/></div>
+        <div><label style={lS}>Note (optional)</label><input style={iS} value={note} onChange={e=>setNote(e.target.value)}/></div>
+        <button onClick={()=>valid&&onSave({dustUsed:u,outputKg:Number(out),date,note})} disabled={!valid} style={sBtn(valid,C.moss)}>Save batch</button>
+      </div>
+    </Shell>
+  );
+}
+
+function FibreSaleModal({stock,onClose,onSave}){
+  const [customer,setCustomer]=useState("");
+  const [bales,setBales]=useState("");
+  const [rate,setRate]=useState("");
+  const [date,setDate]=useState(tod());
+  const [note,setNote]=useState("");
+  const b=Number(bales)||0;
+  const amount=b*(Number(rate)||0);
+  const over=b>stock;
+  const valid=customer.trim()&&b>0&&!over;
+  return (
+    <Shell title="Log Fibre Sale" onClose={onClose}>
+      <div style={{display:"flex",flexDirection:"column",gap:12}}>
+        <div style={{fontSize:13,color:"#9c8a73"}}>Bale stock: <strong style={{color:C.ink}}>{stock}</strong> ({BALE_KG}kg each)</div>
+        <div><label style={lS}>Customer</label><input style={iS} value={customer} onChange={e=>setCustomer(e.target.value)} autoFocus/></div>
+        <div style={{display:"flex",gap:10}}>
+          <div style={{flex:1}}>
+            <label style={lS}>Bales</label>
+            <input style={iS} type="number" min="0" value={bales} onChange={e=>setBales(e.target.value)}/>
+            {over && <Warn msg="Exceeds stock"/>}
+          </div>
+          <div style={{flex:1}}><label style={lS}>Rate / bale (₹)</label><input style={iS} type="number" min="0" value={rate} onChange={e=>setRate(e.target.value)}/></div>
+        </div>
+        <div style={{fontSize:13,color:"#9c8a73"}}>Amount: <strong style={{color:C.ink}}>{money(amount)}</strong></div>
+        <div><label style={lS}>Date</label><input style={iS} type="date" value={date} onChange={e=>setDate(e.target.value)}/></div>
+        <div><label style={lS}>Note (optional)</label><input style={iS} value={note} onChange={e=>setNote(e.target.value)}/></div>
+        <button onClick={()=>valid&&onSave({customer:customer.trim(),bales:b,rate:Number(rate)||0,amount,date,note})} disabled={!valid} style={sBtn(valid,C.rust)}>Save sale</button>
+      </div>
+    </Shell>
+  );
+}
+
+function CcpSaleModal({stock,onClose,onSave}){
+  const [customer,setCustomer]=useState("");
+  const [kg,setKg]=useState("");
+  const [rate,setRate]=useState("");
+  const [date,setDate]=useState(tod());
+  const [note,setNote]=useState("");
+  const k=Number(kg)||0;
+  const amount=k*(Number(rate)||0);
+  const over=k>stock;
+  const valid=customer.trim()&&k>0&&!over;
+  return (
+    <Shell title="Log Cocopeat Sale" onClose={onClose}>
+      <div style={{display:"flex",flexDirection:"column",gap:12}}>
+        <div style={{fontSize:13,color:"#9c8a73"}}>Stock: <strong style={{color:C.ink}}>{stock.toLocaleString()} kg</strong></div>
+        <div><label style={lS}>Customer</label><input style={iS} value={customer} onChange={e=>setCustomer(e.target.value)} autoFocus/></div>
+        <div style={{display:"flex",gap:10}}>
+          <div style={{flex:1}}>
+            <label style={lS}>Quantity (kg)</label>
+            <input style={iS} type="number" min="0" value={kg} onChange={e=>setKg(e.target.value)}/>
+            {over && <Warn msg="Exceeds stock"/>}
+          </div>
+          <div style={{flex:1}}><label style={lS}>Rate / kg (₹)</label><input style={iS} type="number" min="0" value={rate} onChange={e=>setRate(e.target.value)}/></div>
+        </div>
+        <div style={{fontSize:13,color:"#9c8a73"}}>Amount: <strong style={{color:C.ink}}>{money(amount)}</strong></div>
+        <div><label style={lS}>Date</label><input style={iS} type="date" value={date} onChange={e=>setDate(e.target.value)}/></div>
+        <div><label style={lS}>Note (optional)</label><input style={iS} value={note} onChange={e=>setNote(e.target.value)}/></div>
+        <button onClick={()=>valid&&onSave({customer:customer.trim(),kg:k,rate:Number(rate)||0,amount,date,note})} disabled={!valid} style={sBtn(valid,C.moss)}>Save sale</button>
+      </div>
+    </Shell>
+  );
+}
+
+function ExpenseModal({onClose,onSave}){
+  const [cat,setCat]=useState(EXP_CATS[0].id);
+  const [amount,setAmount]=useState("");
+  const [date,setDate]=useState(tod());
+  const [note,setNote]=useState("");
+  const valid=Number(amount)>0;
+  return (
+    <Shell title="Log Expense" onClose={onClose}>
+      <div style={{display:"flex",flexDirection:"column",gap:12}}>
+        <div>
+          <label style={lS}>Category</label>
+          <select style={iS} value={cat} onChange={e=>setCat(e.target.value)}>
+            {EXP_CATS.map(c=><option key={c.id} value={c.id}>{c.id}</option>)}
+          </select>
+        </div>
+        <div><label style={lS}>Amount (₹)</label><input style={iS} type="number" min="0" value={amount} onChange={e=>setAmount(e.target.value)} autoFocus/></div>
+        <div><label style={lS}>Date</label><input style={iS} type="date" value={date} onChange={e=>setDate(e.target.value)}/></div>
+        <div><label style={lS}>Note (optional)</label><input style={iS} value={note} onChange={e=>setNote(e.target.value)} placeholder="Worker name / bill no."/></div>
+        <button onClick={()=>valid&&onSave({category:cat,amount:Number(amount),date,note})} disabled={!valid} style={sBtn(valid,C.rust)}>Save expense</button>
+      </div>
+    </Shell>
+  );
+}
+
+function InvoiceModal({stock,onClose,onSave}){
+  const [buyerName,setBuyer]=useState("");
+  const [buyerGstin,setBuyerG]=useState("");
+  const [buyerAddress,setBuyerA]=useState("");
+  const [sellerName,setSeller]=useState("KMMR Industries");
+  const [sellerGstin,setSellerG]=useState("");
+  const [date,setDate]=useState(tod());
+  const [items,setItems]=useState([{name:"Coir Fibre",hsn:"5305",qty:"",unit:"bale",rate:""}]);
+  const [tMode,setTMode]=useState("Road");
+  const [vNo,setVNo]=useState("");
+  const [transporter,setTransporter]=useState("");
+  const [distKm,setDistKm]=useState("");
+  const [fromP,setFromP]=useState("");
+  const [toP,setToP]=useState("");
+
+  function updItem(i,f,v){setItems(p=>p.map((it,idx)=>idx===i?{...it,[f]:v}:it));}
+  const valid=buyerName.trim()&&items.length>0&&items.every(it=>it.name.trim()&&Number(it.qty)>0&&Number(it.rate)>=0);
+
+  return (
+    <Shell title="New Invoice" onClose={onClose}>
+      <div style={{display:"flex",flexDirection:"column",gap:12}}>
+        <div style={{fontSize:12,color:"#9c8a73"}}>Stock: {stock.fibreBales} bales · {stock.ccpStock} kg cocopeat · {stock.conts} containers</div>
+
+        <div className="fraunces" style={{fontSize:13,fontWeight:700}}>Seller</div>
+        <div style={{display:"flex",gap:10}}>
+          <div style={{flex:1}}><label style={lS}>Business name</label><input style={iS} value={sellerName} onChange={e=>setSeller(e.target.value)}/></div>
+          <div style={{flex:1}}><label style={lS}>GSTIN</label><input style={iS} value={sellerGstin} onChange={e=>setSellerG(e.target.value)} placeholder="22AAAAA0000A1Z5"/></div>
+        </div>
+
+        <div className="fraunces" style={{fontSize:13,fontWeight:700}}>Buyer</div>
+        <div><label style={lS}>Name</label><input style={iS} value={buyerName} onChange={e=>setBuyer(e.target.value)} autoFocus/></div>
+        <div style={{display:"flex",gap:10}}>
+          <div style={{flex:1}}><label style={lS}>GSTIN</label><input style={iS} value={buyerGstin} onChange={e=>setBuyerG(e.target.value)}/></div>
+          <div style={{flex:1}}><label style={lS}>Address</label><input style={iS} value={buyerAddress} onChange={e=>setBuyerA(e.target.value)} placeholder="City, state"/></div>
+        </div>
+        <div><label style={lS}>Invoice date</label><input style={iS} type="date" value={date} onChange={e=>setDate(e.target.value)}/></div>
+
+        <div className="fraunces" style={{fontSize:13,fontWeight:700}}>Items</div>
+        {items.map((it,i)=>(
+          <div key={i} style={{border:`1px solid ${C.line}`,borderRadius:8,padding:10,display:"flex",flexDirection:"column",gap:8}}>
+            <div style={{display:"flex",gap:8}}>
+              <select style={{...iS,flex:1.4}} value={it.name} onChange={e=>updItem(i,"name",e.target.value)}>
+                <option>Coir Fibre</option><option>Cocopeat</option><option>Raw Coir Dust</option>
+              </select>
+              <input style={{...iS,flex:0.8}} value={it.hsn} onChange={e=>updItem(i,"hsn",e.target.value)} placeholder="HSN"/>
+              {items.length>1 && <button onClick={()=>setItems(p=>p.filter((_,idx)=>idx!==i))} style={{background:"transparent",border:"none",color:"#c4b69e"}}><Icon name="Trash2" size={16} color="#c4b69e"/></button>}
+            </div>
+            <div style={{display:"flex",gap:8}}>
+              <input style={iS} type="number" min="0" value={it.qty} onChange={e=>updItem(i,"qty",e.target.value)} placeholder="Qty"/>
+              <select style={iS} value={it.unit} onChange={e=>updItem(i,"unit",e.target.value)}>
+                <option value="bale">bale</option><option value="kg">kg</option><option value="container">container</option>
+              </select>
+              <input style={iS} type="number" min="0" value={it.rate} onChange={e=>updItem(i,"rate",e.target.value)} placeholder="Rate"/>
+            </div>
+          </div>
+        ))}
+        <button onClick={()=>setItems(p=>[...p,{name:"Cocopeat",hsn:"5305",qty:"",unit:"kg",rate:""}])} style={{background:"#f3ece1",color:C.brown,border:"none",borderRadius:8,padding:"8px 0",fontWeight:600,fontSize:13}}>+ Add item</button>
+
+        <div className="fraunces" style={{fontSize:13,fontWeight:700}}>E-way Bill / Transport</div>
+        <div style={{display:"flex",gap:10}}>
+          <div style={{flex:1}}>
+            <label style={lS}>Transport mode</label>
+            <select style={iS} value={tMode} onChange={e=>setTMode(e.target.value)}>
+              <option>Road</option><option>Rail</option><option>Air</option><option>Ship</option>
+            </select>
+          </div>
+          <div style={{flex:1}}><label style={lS}>Vehicle no.</label><input style={iS} value={vNo} onChange={e=>setVNo(e.target.value)} placeholder="TN-00-AB-0000"/></div>
+        </div>
+        <div style={{display:"flex",gap:10}}>
+          <div style={{flex:1}}><label style={lS}>Transporter</label><input style={iS} value={transporter} onChange={e=>setTransporter(e.target.value)}/></div>
+          <div style={{flex:1}}><label style={lS}>Distance (km)</label><input style={iS} type="number" min="0" value={distKm} onChange={e=>setDistKm(e.target.value)}/></div>
+        </div>
+        <div style={{display:"flex",gap:10}}>
+          <div style={{flex:1}}><label style={lS}>From</label><input style={iS} value={fromP} onChange={e=>setFromP(e.target.value)} placeholder="Dispatch location"/></div>
+          <div style={{flex:1}}><label style={lS}>To</label><input style={iS} value={toP} onChange={e=>setToP(e.target.value)} placeholder="Delivery location"/></div>
+        </div>
+
+        <button
+          onClick={()=>valid&&onSave({buyerName:buyerName.trim(),buyerGstin,buyerAddress,sellerName,sellerGstin,date,items:items.map(it=>({...it,qty:Number(it.qty),rate:Number(it.rate)})),transportMode:tMode,vehicleNo:vNo,transporterName:transporter,distanceKm:distKm,fromPlace:fromP,toPlace:toP})}
+          disabled={!valid} style={sBtn(valid)}>
+          Create invoice
+        </button>
+      </div>
+    </Shell>
+  );
+}
+
+// ── Dust Opening Stock Modal ──────────────────────────────────────────────────
+function DustOpeningModal({current,onClose,onSave}){
+  const existing=current&&current.length>0?current[0]:null;
+  const [weightKg,setWeightKg]=useState(existing?String(existing.weightKg):"");
+  const [note,setNote]=useState(existing?existing.note:"");
+  const valid=Number(weightKg)>=0&&weightKg!=="";
+  return (
+    <Shell title="Opening Cured Dust Stock" onClose={onClose}>
+      <div style={{display:"flex",flexDirection:"column",gap:12}}>
+        <div style={{fontSize:13,color:"#9c8a73",background:"#f3ece1",borderRadius:8,padding:"10px 12px"}}>
+          Use this to enter cured dust you already have on hand that you cannot trace back to specific batches. This is a one-time opening balance — it won't affect your cost or expense calculations.
+        </div>
+        <div>
+          <label style={lS}>Cured dust on hand (kg)</label>
+          <input style={iS} type="number" min="0" value={weightKg} onChange={e=>setWeightKg(e.target.value)} placeholder="e.g. 5000" autoFocus/>
+        </div>
+        <div>
+          <label style={lS}>Note (optional)</label>
+          <input style={iS} value={note} onChange={e=>setNote(e.target.value)} placeholder="e.g. stock as of today"/>
+        </div>
+        <button onClick={()=>valid&&onSave({weightKg:Number(weightKg),note})} disabled={!valid} style={sBtn(valid,"#9a7434")}>
+          {existing?"Update opening stock":"Set opening stock"}
+        </button>
+      </div>
+    </Shell>
+  );
+}
+
+// ── Dust Purchase Modal ───────────────────────────────────────────────────────
+function DustPurchaseModal({onClose,onSave}){
+  const [supplier,setSupplier]=useState("");
+  const [weightKg,setWeightKg]=useState("");
+  const [rate,setRate]=useState("");
+  const [date,setDate]=useState(tod());
+  const [note,setNote]=useState("");
+  const amount=(Number(weightKg)||0)*(Number(rate)||0);
+  const valid=supplier.trim()&&Number(weightKg)>0;
+  return (
+    <Shell title="Buy Cured Dust (Outside)" onClose={onClose}>
+      <div style={{display:"flex",flexDirection:"column",gap:12}}>
+        <div><label style={lS}>Supplier</label><input style={iS} value={supplier} onChange={e=>setSupplier(e.target.value)} placeholder="Supplier name" autoFocus/></div>
+        <div style={{display:"flex",gap:10}}>
+          <div style={{flex:1}}><label style={lS}>Weight (kg)</label><input style={iS} type="number" min="0" value={weightKg} onChange={e=>setWeightKg(e.target.value)} placeholder="0"/></div>
+          <div style={{flex:1}}><label style={lS}>Rate / kg (₹)</label><input style={iS} type="number" min="0" step="0.01" value={rate} onChange={e=>setRate(e.target.value)} placeholder="0"/></div>
+        </div>
+        <div style={{fontSize:13,color:"#9c8a73"}}>Amount: <strong style={{color:C.ink}}>{money(amount)}</strong></div>
+        <div><label style={lS}>Date</label><input style={iS} type="date" value={date} onChange={e=>setDate(e.target.value)}/></div>
+        <div><label style={lS}>Note (optional)</label><input style={iS} value={note} onChange={e=>setNote(e.target.value)} placeholder="e.g. quality / truck no."/></div>
+        <button onClick={()=>valid&&onSave({supplier:supplier.trim(),weightKg:Number(weightKg),rate:Number(rate)||0,amount,date,note})} disabled={!valid} style={sBtn(valid,"#3a7ca5")}>Save purchase</button>
+      </div>
+    </Shell>
+  );
+}
+
+// ── Mount ─────────────────────────────────────────────────────────────────────
+const root=ReactDOM.createRoot(document.getElementById("root"));
+root.render(<App/>);
+</script>
+</body>
+</html>
